@@ -195,7 +195,8 @@ const MC_PENALTY_STROKES = 78;
 const MC_PENALTY_TO_PAR = MC_PENALTY_STROKES - PAR; // +8
 const DROPS = 2;
 const PICKS_PER_PERSON = 8;
-const ESPN_API = "https://site.api.espn.com/apis/site/v2/sports/golf/usopen/scoreboard";
+const ESPN_LEAGUE_CANDIDATES = ["usopen", "us-open", "u.s.-open"];
+const ESPN_API = "https://site.api.espn.com/apis/site/v2/sports/golf/" + ESPN_LEAGUE_CANDIDATES[0] + "/scoreboard";
 const STORAGE_KEY = "us-open-pool-participants-2026";
 
 function fmt(n) {
@@ -384,16 +385,30 @@ function USOpenPool() {
   const fetchScores = useCallback(async () => {
     setLoading(true); setError(null);
     try {
-      let data;
-      try {
-        const res = await fetch("https://site.api.espn.com/apis/site/v2/sports/golf/usopen/scoreboard?dates=20260618");
-        if (res.ok) data = await res.json();
-      } catch(e) {}
-      if (!data || !data.events || !data.events.length) {
-        const res = await fetch(ESPN_API);
-        if (!res.ok) throw new Error("ESPN API returned " + res.status);
-        data = await res.json();
+      let data = null;
+      let lastErr = null;
+      for (const slug of ESPN_LEAGUE_CANDIDATES) {
+        const base = "https://site.api.espn.com/apis/site/v2/sports/golf/" + slug + "/scoreboard";
+        try {
+          const res = await fetch(base + "?dates=20260618");
+          if (res.ok) {
+            const json = await res.json();
+            if (json && json.events && json.events.length) { data = json; break; }
+          } else {
+            lastErr = "ESPN API returned " + res.status + " for slug '" + slug + "'";
+          }
+        } catch (e) { lastErr = e.message; }
+        try {
+          const res2 = await fetch(base);
+          if (res2.ok) {
+            const json2 = await res2.json();
+            if (json2 && json2.events) { data = json2; break; }
+          } else {
+            lastErr = "ESPN API returned " + res2.status + " for slug '" + slug + "'";
+          }
+        } catch (e) { lastErr = e.message; }
       }
+      if (!data) throw new Error(lastErr || "No matching ESPN golf league endpoint found.");
       setRawData(data); setPlayerMap(parseESPN(data)); setLastUpdated(new Date());
     } catch (e) { setError("Could not load live scores: " + e.message); }
     finally { setLoading(false); }
