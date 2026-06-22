@@ -222,6 +222,8 @@ function parseESPN(data) {
   }) || events[0];
   const comps = (event && event.competitions && event.competitions[0] && event.competitions[0].competitors) ? event.competitions[0].competitors : [];
 
+  // ---- Pass 1: parse raw round data for every player (no penalties yet) ----
+  const raw = [];
   comps.forEach(function(comp) {
     const name = (comp.athlete && comp.athlete.displayName) ? comp.athlete.displayName : "";
     if (!name) return;
@@ -229,6 +231,7 @@ function parseESPN(data) {
     const linescores = comp.linescores || [];
     const roundStrokes = [null, null, null, null];
     const roundsTP = [null, null, null, null];
+    const holesPlayed = [0, 0, 0, 0];
     let thru = "-";
     let teeTime = null;
 
@@ -236,6 +239,7 @@ function parseESPN(data) {
       const roundIdx = (ls.period || 1) - 1;
       if (roundIdx < 0 || roundIdx > 3) return;
       const innerHoles = ls.linescores || [];
+      holesPlayed[roundIdx] = innerHoles.length;
       const isComplete = innerHoles.length === 18;
       const dv = String(ls.displayValue != null ? ls.displayValue : "").trim();
       const dvNum = dv === "E" ? 0 : Number(dv);
@@ -263,55 +267,42 @@ function parseESPN(data) {
 
     if (thru === "-" && teeTime) thru = teeTime;
 
-    // Check every plausible field ESPN might use to indicate a player is cut/withdrawn —
-    // different sports/feeds surface this in different places (name, description, detail,
-    // shortDetail, or the position/pos string itself).
-    const statusType = (comp.status && comp.status.type) ? comp.status.type : {};
-    const posShort = (statusType && statusType.shortDetail) ? statusType.shortDetail : "";
-    const statusFields = [
-      statusType.name, statusType.description, statusType.detail, statusType.shortDetail,
-      comp.position, posShort
-    ].filter(Boolean).join(" ").toLowerCase();
-    const isMC = statusFields.includes("cut") || statusFields.includes("eliminated");
-    const isWD = statusFields.includes("withdraw") || statusFields.includes(" wd") || statusFields === "wd";
+    raw.push({
+      name: name, roundStrokes: roundStrokes, roundsTP: roundsTP, holesPlayed: holesPlayed,
+      thru: thru, teeTime: teeTime,
+      pos: (comp.status && comp.status.type && comp.status.type.shortDetail) ? comp.status.type.shortDetail : "-",
+    });
+  });
 
-    if (isMC || isWD) {
-      console.log("[MC/WD detected]", name, "statusFields:", statusFields, "rawStatus:", comp.status);
-    } else if (JSON.stringify(comp.status || {}).toLowerCase().includes("cut")) {
-      console.warn("[Possible missed MC]", name, "rawStatus:", comp.status, "— statusFields matched:", statusFields);
+  // ---- Determine how far the field has collectively progressed ----
+  // fieldMaxCompletedRound = the furthest round index (0-3) that ANY player has fully completed.
+  // Once a round is complete for someone, anyone else who never started that round is done for
+  // good (cut or withdrawn) — they're not "still playing," there's nothing left to start.
+  let fieldMaxCompletedRound = -1;
+  raw.forEach(function(p) {
+    for (let i = 3; i >= 0; i--) {
+      if (p.roundsTP[i] !== null) { if (i > fieldMaxCompletedRound) fieldMaxCompletedRound = i; break; }
     }
+  });
 
-    // Apply the per-round penalty to any round a cut/withdrawn player didn't complete.
-    if (isMC || isWD) {
-      for (let i = 0; i < 4; i++) {
-        if (roundsTP[i] === null) {
-          roundsTP[i] = MC_PENALTY_TO_PAR;
-          roundStrokes[i] = MC_PENALTY_STROKES;
-        }
+  // ---- Pass 2: apply the per-round penalty to rounds a player never started, up through
+  // however far the rest of the field has gotten ----
+  raw.forEach(function(p) {
+    let penalized = false;
+    for (let i = 0; i <= fieldMaxCompletedRound; i++) {
+      if (p.roundsTP[i] === null && p.holesPlayed[i] === 0) {
+        p.roundsTP[i] = MC_PENALTY_TO_PAR;
+        p.roundStrokes[i] = MC_PENALTY_STROKES;
+        penalized = true;
       }
     }
-
-    const scoreStr = String(comp.score != null ? comp.score : "").trim();
-    let topar;
-    if (isMC || isWD) {
-      // Recompute total from penalized rounds rather than ESPN's raw to-par
-      // (ESPN's comp.score only reflects rounds actually played).
-      topar = roundsTP.reduce(function(a, r) { return a + (r === null ? 0 : r); }, 0);
-    } else {
-      topar = 0;
-      if (scoreStr === "E") topar = 0;
-      else if (scoreStr !== "" && scoreStr !== "-") {
-        const n = Number(scoreStr);
-        if (!isNaN(n)) topar = n;
-      }
-    }
-
-    players[norm(name)] = {
-      name: name, pos: (comp.status && comp.status.type && comp.status.type.shortDetail) ? comp.status.type.shortDetail : "-",
-      topar: topar, rounds: roundsTP, strokes: roundStrokes,
-      thru: thru, status: isMC ? "cut" : isWD ? "wd" : "active", teeTime: teeTime,
+    const topar = p.roundsTP.reduce(function(a, r) { return a + (r === null ? 0 : r); }, 0);
+    players[norm(p.name)] = {
+      name: p.name, pos: p.pos, topar: topar, rounds: p.roundsTP, strokes: p.roundStrokes,
+      thru: p.thru, status: penalized ? "cut" : "active", teeTime: p.teeTime,
     };
   });
+
   return players;
 }
 
