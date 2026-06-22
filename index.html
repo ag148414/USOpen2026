@@ -263,9 +263,23 @@ function parseESPN(data) {
 
     if (thru === "-" && teeTime) thru = teeTime;
 
-    const statusDetail = (comp.status && comp.status.type && comp.status.type.name) ? comp.status.type.name : "";
-    const isMC = statusDetail.toLowerCase().includes("cut") || statusDetail.toLowerCase().includes("eliminated");
-    const isWD = statusDetail.toLowerCase().includes("withdraw");
+    // Check every plausible field ESPN might use to indicate a player is cut/withdrawn —
+    // different sports/feeds surface this in different places (name, description, detail,
+    // shortDetail, or the position/pos string itself).
+    const statusType = (comp.status && comp.status.type) ? comp.status.type : {};
+    const posShort = (statusType && statusType.shortDetail) ? statusType.shortDetail : "";
+    const statusFields = [
+      statusType.name, statusType.description, statusType.detail, statusType.shortDetail,
+      comp.position, posShort
+    ].filter(Boolean).join(" ").toLowerCase();
+    const isMC = statusFields.includes("cut") || statusFields.includes("eliminated");
+    const isWD = statusFields.includes("withdraw") || statusFields.includes(" wd") || statusFields === "wd";
+
+    if (isMC || isWD) {
+      console.log("[MC/WD detected]", name, "statusFields:", statusFields, "rawStatus:", comp.status);
+    } else if (JSON.stringify(comp.status || {}).toLowerCase().includes("cut")) {
+      console.warn("[Possible missed MC]", name, "rawStatus:", comp.status, "— statusFields matched:", statusFields);
+    }
 
     // Apply the per-round penalty to any round a cut/withdrawn player didn't complete.
     if (isMC || isWD) {
