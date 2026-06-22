@@ -263,17 +263,34 @@ function parseESPN(data) {
 
     if (thru === "-" && teeTime) thru = teeTime;
 
-    const scoreStr = String(comp.score != null ? comp.score : "").trim();
-    let topar = 0;
-    if (scoreStr === "E") topar = 0;
-    else if (scoreStr !== "" && scoreStr !== "-") {
-      const n = Number(scoreStr);
-      if (!isNaN(n)) topar = n;
-    }
-
     const statusDetail = (comp.status && comp.status.type && comp.status.type.name) ? comp.status.type.name : "";
     const isMC = statusDetail.toLowerCase().includes("cut") || statusDetail.toLowerCase().includes("eliminated");
     const isWD = statusDetail.toLowerCase().includes("withdraw");
+
+    // Apply the per-round penalty to any round a cut/withdrawn player didn't complete.
+    if (isMC || isWD) {
+      for (let i = 0; i < 4; i++) {
+        if (roundsTP[i] === null) {
+          roundsTP[i] = MC_PENALTY_TO_PAR;
+          roundStrokes[i] = MC_PENALTY_STROKES;
+        }
+      }
+    }
+
+    const scoreStr = String(comp.score != null ? comp.score : "").trim();
+    let topar;
+    if (isMC || isWD) {
+      // Recompute total from penalized rounds rather than ESPN's raw to-par
+      // (ESPN's comp.score only reflects rounds actually played).
+      topar = roundsTP.reduce(function(a, r) { return a + (r === null ? 0 : r); }, 0);
+    } else {
+      topar = 0;
+      if (scoreStr === "E") topar = 0;
+      else if (scoreStr !== "" && scoreStr !== "-") {
+        const n = Number(scoreStr);
+        if (!isNaN(n)) topar = n;
+      }
+    }
 
     players[norm(name)] = {
       name: name, pos: (comp.status && comp.status.type && comp.status.type.shortDetail) ? comp.status.type.shortDetail : "-",
